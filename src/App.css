@@ -369,3 +369,107 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); border-color: tr
 .color-picker button.active { border-color: var(--text); transform: scale(1.15); }
 
 .home-title { text-align: center; }
+
+/* Codzienne nawyki na dashboardzie */
+.daily-tile {
+  background: var(--tile); color: var(--text);
+  border: 1px solid var(--border); border-radius: 16px;
+  padding: 1.05rem 1.25rem; width: 100%;
+  box-shadow: var(--shadow);
+}
+.daily-head { display: flex; flex-direction: row; align-items: center; gap: 1.1rem; }
+.daily-icon { font-size: 1.65rem; }
+.daily-progress {
+  height: 6px; border-radius: 999px; overflow: hidden;
+  background: rgba(127, 147, 175, 0.25); margin-top: 0.85rem;
+}
+.daily-progress-fill {
+  height: 100%; border-radius: 999px; background: #22c55e;
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.daily-list {
+  list-style: none; margin: 0.55rem 0 0; padding: 0;
+  display: flex; flex-direction: column;
+}
+.daily-row {
+  display: flex; align-items: center; gap: 0.55rem;
+  min-height: 34px; padding: 0.18rem 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.92rem; line-height: 1.25;
+}
+.daily-row:last-child { border-bottom: none; }
+.daily-check {
+  flex: none; width: 22px; height: 22px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: #ffffff;
+  border: 2px solid var(--muted); border-radius: 6px;
+  font-size: 0.95rem; font-weight: 900; line-height: 1;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+.daily-check:hover { border-color: #22c55e; transform: scale(1.08); }
+.daily-row.done .daily-check { background: #22c55e; border-color: #22c55e; }
+.daily-name {
+  flex: 1; min-width: 0; text-align: left;
+  background: none; border: none; color: var(--text);
+  padding: 0.25rem 0; font-size: 0.92rem; font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.daily-row.done .daily-name { color: var(--muted); text-decoration: line-through; }
+.daily-delete {
+  flex: none; background: none; border: none; color: var(--muted);
+  width: 28px; height: 28px; padding: 0;
+  font-size: 1.15rem; line-height: 1; border-radius: 8px;
+}
+.daily-delete:hover { color: #ff6b6b; background: rgba(255, 107, 107, 0.12); }
+.daily-empty { color: var(--muted); font-size: 0.92rem; margin: 0.8rem 0 0; line-height: 1.45; }
+.daily-message {
+  margin-top: 0.7rem; font-size: 0.88rem; font-weight: 600;
+  color: #ff8f8f;
+}
+:root[data-theme='light'] .daily-message { color: #b3261e; }
+.daily-add { display: flex; gap: 0.55rem; margin-top: 0.85rem; }
+.daily-add input {
+  flex: 1; min-width: 0; width: auto;
+  padding: 0.55rem 0.75rem; border-radius: 999px;
+  font-size: 16px;
+}
+.daily-add button {
+  flex: none; background: var(--tile-2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 999px;
+  padding: 0.55rem 1rem; font-weight: 800; font-size: 0.9rem;
+}
+.daily-add button:hover:not(:disabled) { border-color: #22c55e; }
+.daily-add button:disabled { opacity: 0.5; cursor: default; }
+
+/* Graybox z pytaniem o wczorajsze nawyki */
+.daily-modal-overlay {
+  position: fixed; inset: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: center;
+  padding: 1rem;
+  background: rgba(4, 8, 14, 0.66);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+.daily-modal {
+  width: 100%; max-width: 460px; max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  background: var(--tile); color: var(--text);
+  border: 1px solid var(--border); border-radius: 20px;
+  padding: 1.35rem 1.35rem 1.2rem;
+  box-shadow: var(--shadow);
+}
+.daily-modal h2 { margin: 0 0 0.45rem; font-size: 1.45rem; font-weight: 800; }
+.daily-modal p { margin: 0; color: var(--muted); line-height: 1.5; font-size: 0.96rem; }
+.daily-list-modal { margin-top: 0.8rem; }
+.daily-modal-actions {
+  display: flex; justify-content: flex-end; align-items: center;
+  gap: 0.65rem; margin-top: 1.1rem; flex-wrap: wrap;
+}
+.daily-skip-btn {
+  background: none; border: 1px solid var(--border); color: var(--muted);
+  border-radius: 999px; padding: 0.65rem 1.15rem;
+  font-weight: 800; font-size: 0.95rem;
+}
+.daily-skip-btn:hover:not(:disabled) { color: var(--text); border-color: var(--muted); }
+.daily-modal-actions .primary-btn { padding: 0.65rem 1.5rem; }
+.daily-modal-actions button:disabled { opacity: 0.6; cursor: wait; }

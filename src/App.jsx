@@ -59,8 +59,18 @@ function InstallButton() {
   );
 }
 
-function todayStr() {
+function dateStr(offsetDays = 0) {
   const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function todayStr() {
+  return dateStr(0);
+}
+
+function localDateStr(iso) {
+  const d = new Date(iso);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
@@ -108,6 +118,258 @@ function fileToPhoto(file) {
   });
 }
 
+
+function DailyHabitRow({ habit, done, onToggle, onDelete }) {
+  return (
+    <li className={`daily-row${done ? ' done' : ''}`}>
+      <button
+        type="button"
+        className="daily-check"
+        aria-pressed={done}
+        aria-label={`${done ? 'Odznacz' : 'Oznacz jako wykonany'}: ${habit.name}`}
+        onClick={onToggle}
+      >
+        {done ? '✓' : ''}
+      </button>
+      <button type="button" className="daily-name" onClick={onToggle}>
+        {habit.name}
+      </button>
+      {onDelete && (
+        <button
+          type="button"
+          className="daily-delete"
+          aria-label={`Usuń nawyk: ${habit.name}`}
+          onClick={onDelete}
+        >
+          ×
+        </button>
+      )}
+    </li>
+  );
+}
+
+function DailyHabits({
+  habits, setHabits, logs, setLogs, checkinToday, setCheckinToday, loading, today,
+}) {
+  const yesterday = dateStr(-1);
+  const [newName, setNewName] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [yesterdaySelection, setYesterdaySelection] = useState(null);
+  const [promptClosedFor, setPromptClosedFor] = useState('');
+
+  const doneOn = (habitId, day) =>
+    logs.some((log) => log.habit_id === habitId && log.day === day && log.done);
+  const doneToday = habits.filter((habit) => doneOn(habit.id, today)).length;
+  // Wczoraj pytamy tylko o nawyki, które wczoraj już istniały
+  // i nie zostały jeszcze odhaczone.
+  const yesterdayHabits = habits.filter(
+    (habit) => !habit.created_at || localDateStr(habit.created_at) <= yesterday,
+  );
+  const showYesterdayPrompt =
+    !loading &&
+    !checkinToday &&
+    promptClosedFor !== today &&
+    yesterdayHabits.some((habit) => !doneOn(habit.id, yesterday));
+
+  const applyLog = (habitId, day, done) => {
+    setLogs((prev) => {
+      const rest = prev.filter((log) => !(log.habit_id === habitId && log.day === day));
+      return [...rest, { habit_id: habitId, day, done }];
+    });
+  };
+
+  const saveLog = async (habitId, day, done) => {
+    const { error } = await supabase
+      .from('daily_habit_logs')
+      .upsert({ habit_id: habitId, day, done }, { onConflict: 'habit_id,day' });
+    return error;
+  };
+
+  const toggleToday = async (habit) => {
+    const done = !doneOn(habit.id, today);
+    applyLog(habit.id, today, done);
+    const error = await saveLog(habit.id, today, done);
+    if (error) {
+      applyLog(habit.id, today, !done);
+      setMessage('Nie udało się zapisać. Sprawdź połączenie i spróbuj jeszcze raz.');
+    } else {
+      setMessage('');
+    }
+  };
+
+  const addHabit = async (e) => {
+    e.preventDefault();
+    const name = newName.trim();
+    if (!name || saving) return;
+    setSaving(true);
+    const { data, error } = await supabase
+      .from('daily_habits')
+      .insert({ name })
+      .select()
+      .single();
+    setSaving(false);
+    if (error) {
+      setMessage('Nie udało się dodać nawyku. Sprawdź połączenie i spróbuj jeszcze raz.');
+      return;
+    }
+    setHabits((prev) => [...prev, data]);
+    setNewName('');
+    setMessage('');
+  };
+
+  const removeHabit = async (habit) => {
+    if (!confirm(`Usunąć codzienny nawyk „${habit.name}”?`)) return;
+    setHabits((prev) => prev.filter((h) => h.id !== habit.id));
+    setLogs((prev) => prev.filter((log) => log.habit_id !== habit.id));
+    const { error } = await supabase.from('daily_habits').delete().eq('id', habit.id);
+    if (error) setMessage('Nie udało się usunąć nawyku. Odśwież stronę i spróbuj jeszcze raz.');
+  };
+
+  const yesterdayDone = (habit) =>
+    yesterdaySelection
+      ? Boolean(yesterdaySelection[habit.id])
+      : doneOn(habit.id, yesterday);
+
+  const toggleYesterday = (habit) => {
+    setYesterdaySelection((prev) => {
+      const base = prev || Object.fromEntries(
+        yesterdayHabits.map((h) => [h.id, doneOn(h.id, yesterday)]),
+      );
+      return { ...base, [habit.id]: !base[habit.id] };
+    });
+  };
+
+  const finishYesterdayPrompt = async (saveSelection) => {
+    if (saving) return;
+    setSaving(true);
+    let failed = false;
+    if (saveSelection) {
+      for (const habit of yesterdayHabits) {
+        const done = yesterdayDone(habit);
+        applyLog(habit.id, yesterday, done);
+        // eslint-disable-next-line no-await-in-loop
+        const error = await saveLog(habit.id, yesterday, done);
+        if (error) failed = true;
+      }
+    }
+    const { error: checkinError } = await supabase
+      .from('daily_checkins')
+      .upsert({ day: today }, { onConflict: 'user_id,day' });
+    setSaving(false);
+    if (failed || checkinError) {
+      setMessage('Nie udało się zapisać wczorajszych nawyków. Spróbuj jeszcze raz.');
+      return;
+    }
+    setCheckinToday(true);
+    setPromptClosedFor(today);
+    setYesterdaySelection(null);
+    setMessage('');
+  };
+
+  return (
+    <>
+      <section className="daily-tile" aria-label="Codzienne nawyki">
+        <div className="daily-head">
+          <span className="menu-icon daily-icon">✅</span>
+          <span className="menu-text">
+            <span className="menu-name">Codzienne Nawyki</span>
+            <span className="menu-desc">
+              {habits.length === 0
+                ? 'Dodaj pierwszy nawyk na każdy dzień'
+                : `Dziś wykonane: ${doneToday}/${habits.length}`}
+            </span>
+          </span>
+        </div>
+
+        {habits.length > 0 && (
+          <div className="daily-progress" aria-hidden="true">
+            <div
+              className="daily-progress-fill"
+              style={{ width: `${(doneToday / habits.length) * 100}%` }}
+            />
+          </div>
+        )}
+
+        {loading && habits.length === 0 ? (
+          <p className="daily-empty">Ładowanie nawyków…</p>
+        ) : habits.length === 0 ? (
+          <p className="daily-empty">
+            Pusta lista. Dodaj np. „Poranny spacer”, „Czytanie 15 minut” albo „Bez słodyczy”.
+          </p>
+        ) : (
+          <ul className="daily-list">
+            {habits.map((habit) => (
+              <DailyHabitRow
+                key={habit.id}
+                habit={habit}
+                done={doneOn(habit.id, today)}
+                onToggle={() => toggleToday(habit)}
+                onDelete={() => removeHabit(habit)}
+              />
+            ))}
+          </ul>
+        )}
+
+        {message && <div className="daily-message">{message}</div>}
+
+        <form className="daily-add" onSubmit={addHabit}>
+          <input
+            placeholder="Nowy codzienny nawyk…"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            maxLength={80}
+            aria-label="Nowy codzienny nawyk"
+          />
+          <button type="submit" disabled={saving || !newName.trim()}>
+            + Dodaj
+          </button>
+        </form>
+      </section>
+
+      {showYesterdayPrompt && (
+        <div className="daily-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="daily-yesterday-title">
+          <div className="daily-modal">
+            <h2 id="daily-yesterday-title">A wczoraj?</h2>
+            <p>
+              Które nawyki z wczoraj ({formatDate(yesterday)}) udało się wykonać,
+              a nie zostały zapisane?
+            </p>
+            <ul className="daily-list daily-list-modal">
+              {yesterdayHabits.map((habit) => (
+                <DailyHabitRow
+                  key={habit.id}
+                  habit={habit}
+                  done={yesterdayDone(habit)}
+                  onToggle={() => toggleYesterday(habit)}
+                />
+              ))}
+            </ul>
+            {message && <div className="daily-message">{message}</div>}
+            <div className="daily-modal-actions">
+              <button
+                type="button"
+                className="daily-skip-btn"
+                disabled={saving}
+                onClick={() => finishYesterdayPrompt(false)}
+              >
+                Pomiń dziś
+              </button>
+              <button
+                type="button"
+                className="primary-btn"
+                disabled={saving}
+                onClick={() => finishYesterdayPrompt(true)}
+              >
+                {saving ? 'Zapisuję…' : 'Zapisz'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
 
 function AuthScreen() {
   const [mode, setMode] = useState('login'); // login | register
@@ -205,6 +467,10 @@ export default function App() {
   const [tasks, setTasks] = useState([]);
   const [goals, setGoals] = useState([]);
   const [habits, setHabits] = useState([]);
+  const [dailyHabits, setDailyHabits] = useState([]);
+  const [dailyLogs, setDailyLogs] = useState([]);
+  const [dailyCheckinToday, setDailyCheckinToday] = useState(false);
+  const [today, setToday] = useState(todayStr());
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState(undefined); // undefined = sprawdzam sesję, null = wylogowany
   const userName = (user?.user_metadata?.full_name || user?.user_metadata?.name || user?.email?.split('@')[0] || '').split(' ')[0];
@@ -225,20 +491,40 @@ export default function App() {
 
   const load = async () => {
     setLoading(true);
-    const [t, g, h] = await Promise.all([
+    const todayNow = todayStr();
+    const yesterday = dateStr(-1);
+    setToday(todayNow);
+    const [t, g, h, dh, dl, dc] = await Promise.all([
       supabase.from('tasks').select('*').order('created_at', { ascending: true }),
       supabase.from('goals').select('*').order('created_at', { ascending: true }),
       supabase.from('habits').select('*').order('created_at', { ascending: true }),
+      supabase.from('daily_habits').select('*').order('created_at', { ascending: true }),
+      supabase.from('daily_habit_logs').select('*').in('day', [yesterday, todayNow]),
+      supabase.from('daily_checkins').select('*').eq('day', todayNow).maybeSingle(),
     ]);
-    if (t.error || g.error) setError('Nie udało się pobrać danych z bazy. Sprawdź połączenie i odśwież.');
-    else setError('');
+    if (t.error || g.error || dh.error || dl.error || dc.error) {
+      setError('Nie udało się pobrać danych z bazy. Sprawdź połączenie i odśwież.');
+    } else setError('');
     if (t.data) setTasks(t.data);
     if (g.data) setGoals(g.data);
     if (h.data) setHabits(h.data);
+    if (dh.data) setDailyHabits(dh.data);
+    if (dl.data) setDailyLogs(dl.data);
+    setDailyCheckinToday(Boolean(dc.data));
     setLoading(false);
   };
 
   useEffect(() => { if (user) load(); }, [user]);
+
+  // Gdy aplikacja zostanie otwarta przez północ, nowy dzień ma dostać
+  // świeżą listę nawyków i pytanie o wczoraj przy pierwszym wejściu.
+  useEffect(() => {
+    if (!user) return undefined;
+    const id = setInterval(() => {
+      if (todayStr() !== today) load();
+    }, 60000);
+    return () => clearInterval(id);
+  }, [user, today]);
 
   const sortedTasks = useMemo(() => {
     const byDeadline = (a, b) => {
@@ -279,6 +565,16 @@ export default function App() {
         <main className="home">
           <h1 className="home-title">Cześć {userName}! Co dziś organizujemy?</h1>
           <div className="menu-grid">
+            <DailyHabits
+              habits={dailyHabits}
+              setHabits={setDailyHabits}
+              logs={dailyLogs}
+              setLogs={setDailyLogs}
+              checkinToday={dailyCheckinToday}
+              setCheckinToday={setDailyCheckinToday}
+              loading={loading}
+              today={today}
+            />
             <button className="menu-tile" onClick={() => setView('kanban')}>
               <span className="menu-icon">🗂️</span>
               <span className="menu-text"><span className="menu-name">Tablica Kanban</span>
