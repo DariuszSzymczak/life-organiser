@@ -47,7 +47,7 @@ function InstallButton() {
   return (
     <div className="install-wrap">
       <button className="install-btn" onClick={install}>
-        📲 Zainstaluj na ekranie głównym
+        📲 Zainstaluj
       </button>
       {showHint && (
         <p className="install-hint">
@@ -155,9 +155,12 @@ export default function App() {
         <button className="logo" onClick={() => setView('home')}>
           <span className="logo-mark">◈</span> Life Organiser
         </button>
-        {view !== 'home' && (
-          <button className="back-btn" onClick={() => setView('home')}>← Menu</button>
-        )}
+        <div className="topbar-actions">
+          <InstallButton />
+          {view !== 'home' && (
+            <button className="back-btn" onClick={() => setView('home')}>← Menu</button>
+          )}
+        </div>
       </header>
 
       {error && <div className="error-banner">{error}</div>}
@@ -165,7 +168,6 @@ export default function App() {
       {view === 'home' && (
         <main className="home">
           <h1 className="home-title">Cześć! Co dziś organizujemy?</h1>
-          <InstallButton />
           <div className="menu-grid">
             <button className="menu-tile" onClick={() => setView('kanban')}>
               <span className="menu-icon">🗂️</span>

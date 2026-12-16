@@ -74,15 +74,29 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); border-color: tr
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 .page-head .page-title { margin-right: auto; }
 
-.install-wrap { margin-bottom: 1rem; }
+.topbar-actions { display: flex; align-items: center; gap: 0.5rem; }
+.install-wrap { display: flex; align-items: center; }
 .install-btn {
-  width: 100%; background: var(--accent); color: var(--accent-text);
-  border: none; border-radius: 16px; padding: 0.95rem 1.2rem;
-  font-weight: 800; font-size: 1rem; box-shadow: var(--shadow);
-  transition: transform 0.2s ease;
+  width: auto; white-space: nowrap;
+  background: rgba(255, 195, 2, 0.16);
+  color: var(--accent);
+  border: 1px solid rgba(255, 195, 2, 0.45);
+  border-radius: 999px;
+  padding: 0.42rem 0.95rem;
+  font-weight: 700; font-size: 0.85rem;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transition: background 0.2s ease, transform 0.2s ease;
 }
-.install-btn:hover { transform: translateY(-2px); }
-.install-hint { color: var(--muted); margin: 0.7rem 0.2rem 0; line-height: 1.5; font-size: 0.95rem; }
+.install-btn:hover { background: rgba(255, 195, 2, 0.28); transform: translateY(-1px); }
+.install-hint {
+  position: absolute; top: 3.4rem; right: 0.25rem; z-index: 20;
+  max-width: min(320px, 90vw);
+  background: var(--tile); color: var(--text);
+  border: 1px solid var(--border); border-radius: 14px;
+  padding: 0.8rem 1rem; line-height: 1.5; font-size: 0.9rem;
+  box-shadow: var(--shadow);
+}
 .menu-grid { display: grid; grid-template-columns: 1fr; gap: 1rem; }
 @media (min-width: 720px) { .menu-grid { grid-template-columns: repeat(3, 1fr); } }
 .menu-tile {
