@@ -192,7 +192,6 @@ function AuthScreen() {
         <p className="auth-privacy"><a href="/prywatnosc.html" target="_blank" rel="noopener noreferrer">Polityka prywatności</a></p>
         <div className="oauth-buttons">
           <button onClick={() => oauth('google')}><span className="oauth-icon">G</span> Kontynuuj z Google</button>
-          <button onClick={() => oauth('facebook')}><span className="oauth-icon fb">f</span> Kontynuuj z Facebookiem</button>
           <button onClick={() => oauth('github')}><span className="oauth-icon gh">⌥</span> Kontynuuj z GitHubem</button>
         </div>
       </div>
@@ -205,6 +204,7 @@ export default function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem('lo-theme') || 'dark');
   const [tasks, setTasks] = useState([]);
   const [goals, setGoals] = useState([]);
+  const [habits, setHabits] = useState([]);
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState(undefined); // undefined = sprawdzam sesję, null = wylogowany
 
@@ -224,14 +224,16 @@ export default function App() {
 
   const load = async () => {
     setLoading(true);
-    const [t, g] = await Promise.all([
+    const [t, g, h] = await Promise.all([
       supabase.from('tasks').select('*').order('created_at', { ascending: true }),
       supabase.from('goals').select('*').order('created_at', { ascending: true }),
+      supabase.from('habits').select('*').order('created_at', { ascending: true }),
     ]);
     if (t.error || g.error) setError('Nie udało się pobrać danych z bazy. Sprawdź połączenie i odśwież.');
     else setError('');
     if (t.data) setTasks(t.data);
     if (g.data) setGoals(g.data);
+    if (h.data) setHabits(h.data);
     setLoading(false);
   };
 
@@ -293,6 +295,13 @@ export default function App() {
                   : `Uzbierane: ${money(goals.reduce((s, g) => s + Number(g.saved || 0), 0))}`}
               </span>
             </button>
+            <button className="menu-tile" onClick={() => setView('habits')}>
+              <span className="menu-icon">⏱️</span>
+              <span className="menu-name">Stoper nawyków</span>
+              <span className="menu-desc">
+                {habits.length === 0 ? 'Dodaj pierwszy nawyk' : `${habits.length} ${habits.length === 1 ? 'stoper' : 'stopery'} w toku`}
+              </span>
+            </button>
             <button className="menu-tile" onClick={() => setView('settings')}>
               <span className="menu-icon">⚙️</span>
               <span className="menu-name">Ustawienia</span>
@@ -307,6 +316,9 @@ export default function App() {
       )}
       {user && view === 'goals' && (
         <Goals goals={goals} loading={loading} reload={load} setGoals={setGoals} />
+      )}
+      {user && view === 'habits' && (
+        <Habits habits={habits} loading={loading} reload={load} setHabits={setHabits} />
       )}
       {user && view === 'settings' && (
         <main className="settings">
@@ -465,6 +477,200 @@ function Kanban({ tasks, loading, reload, setTasks }) {
                   })}
                 </div>
               </section>
+            );
+          })}
+        </div>
+      )}
+    </main>
+  );
+}
+
+const HABIT_ICONS = ['⏱️', '🚭', '🍺', '🍬', '☕', '🏃', '💪', '📚', '🧘', '🌱', '❤️', '🎮', '📱', '🍔', '💰', '😴'];
+const HABIT_COLORS = ['#ffc302', '#7dff8a', '#6bcbff', '#ff8fb2', '#c39bff', '#ffb26b', '#ff6b6b', '#5eead4'];
+const HABIT_EXAMPLES = [
+  'Od kiedy nie palę papierosów',
+  'Od kiedy nie jem słodyczy',
+  'Od kiedy nie piję kawy',
+  'Kiedy posadziłem roślinkę',
+  'Od kiedy jestem w związku',
+  'Od kiedy gram w nową grę',
+];
+
+function elapsedParts(startedAt, now) {
+  let diff = Math.max(0, now - new Date(startedAt).getTime());
+  const sec = Math.floor(diff / 1000);
+  const years = Math.floor(sec / (365.25 * 86400));
+  const months = Math.floor((sec % (365.25 * 86400)) / (30.44 * 86400));
+  const weeks = Math.floor((sec % (30.44 * 86400)) / (7 * 86400));
+  const days = Math.floor((sec % (7 * 86400)) / 86400);
+  const hours = Math.floor((sec % 86400) / 3600);
+  const minutes = Math.floor((sec % 3600) / 60);
+  const seconds = sec % 60;
+  return { years, months, weeks, days, hours, minutes, seconds, totalDays: Math.floor(sec / 86400) };
+}
+
+function Habits({ habits, loading, reload, setHabits }) {
+  const [now, setNow] = useState(Date.now());
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState({ name: '', description: '', icon: '⏱️', color: '#ffc302', started_at: '' });
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const openAdd = (example = '') => {
+    setEditing(null);
+    setForm({ name: example, description: '', icon: '⏱️', color: '#ffc302', started_at: '' });
+    setShowForm(true);
+  };
+
+  const openEdit = (habit) => {
+    setEditing(habit);
+    const d = new Date(habit.started_at);
+    const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    setForm({ name: habit.name, description: habit.description || '', icon: habit.icon || '⏱️', color: habit.color || '#ffc302', started_at: local });
+    setShowForm(true);
+  };
+
+  const save = async (e) => {
+    e.preventDefault();
+    if (!form.name.trim()) return;
+    setSaving(true);
+    const payload = {
+      name: form.name.trim(),
+      description: form.description.trim(),
+      icon: form.icon,
+      color: form.color,
+      started_at: form.started_at ? new Date(form.started_at).toISOString() : new Date().toISOString(),
+    };
+    const { error } = editing
+      ? await supabase.from('habits').update(payload).eq('id', editing.id)
+      : await supabase.from('habits').insert(payload);
+    setSaving(false);
+    if (!error) { setShowForm(false); setEditing(null); reload(); }
+  };
+
+  const reset = async (habit) => {
+    if (!confirm(`Zresetować stoper „${habit.name}”? Czas zacznie liczyć się od nowa.`)) return;
+    const started_at = new Date().toISOString();
+    setHabits((prev) => prev.map((h) => (h.id === habit.id ? { ...h, started_at } : h)));
+    await supabase.from('habits').update({ started_at }).eq('id', habit.id);
+  };
+
+  const remove = async (habit) => {
+    if (!confirm(`Usunąć stoper „${habit.name}”?`)) return;
+    setHabits((prev) => prev.filter((h) => h.id !== habit.id));
+    await supabase.from('habits').delete().eq('id', habit.id);
+  };
+
+  const share = async (habit) => {
+    const e = elapsedParts(habit.started_at, Date.now());
+    const text = `${habit.icon} ${habit.name}: ${e.totalDays} dni, ${String(e.hours).padStart(2, '0')}:${String(e.minutes).padStart(2, '0')}:${String(e.seconds).padStart(2, '0')} — Life Organiser`;
+    if (navigator.share) {
+      try { await navigator.share({ title: habit.name, text }); } catch { /* anulowano */ }
+    } else {
+      await navigator.clipboard.writeText(text).catch(() => {});
+      alert('Skopiowano do schowka: ' + text);
+    }
+  };
+
+  return (
+    <main className="habits-page">
+      <div className="page-head">
+        <h1 className="page-title">Stoper nawyków</h1>
+        <button className="primary-btn" onClick={() => (showForm ? setShowForm(false) : openAdd())}>
+          {showForm ? 'Zamknij' : '+ Nowy stoper'}
+        </button>
+      </div>
+
+      {showForm && (
+        <form className="form-card" onSubmit={save}>
+          <input placeholder="Nazwa stopera *" value={form.name} required
+            onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <input placeholder="Krótki opis co to za stoper..." value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          <label className="field-label">
+            Data i godzina rozpoczęcia (puste = teraz)
+            <input type="datetime-local" value={form.started_at}
+              onChange={(e) => setForm({ ...form, started_at: e.target.value })} />
+          </label>
+          <div className="field-label">Ikona
+            <div className="icon-picker">
+              {HABIT_ICONS.map((icon) => (
+                <button type="button" key={icon}
+                  className={form.icon === icon ? 'active' : ''}
+                  onClick={() => setForm({ ...form, icon })}>{icon}</button>
+              ))}
+            </div>
+          </div>
+          <div className="field-label">Kolor
+            <div className="color-picker">
+              {HABIT_COLORS.map((color) => (
+                <button type="button" key={color} aria-label={color}
+                  className={form.color === color ? 'active' : ''}
+                  style={{ background: color }}
+                  onClick={() => setForm({ ...form, color })} />
+              ))}
+            </div>
+          </div>
+          <button className="primary-btn" type="submit" disabled={saving}>
+            {saving ? 'Zapisuję…' : editing ? 'Zapisz zmiany' : 'Dodaj stoper'}
+          </button>
+        </form>
+      )}
+
+      {loading ? (
+        <p className="muted">Ładowanie stoperów…</p>
+      ) : habits.length === 0 ? (
+        <div className="habits-empty">
+          <h2>Jeszcze nie masz żadnego stopera!</h2>
+          <p className="muted">Kliknij przycisk „+ Nowy stoper” albo wybierz przykład:</p>
+          <div className="habit-examples">
+            {HABIT_EXAMPLES.map((ex) => (
+              <button key={ex} onClick={() => openAdd(ex)}>{ex}</button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="habits-grid">
+          {habits.map((habit) => {
+            const e = elapsedParts(habit.started_at, now);
+            const units = [
+              [e.years, 'lat'], [e.months, 'mies.'], [e.weeks, 'tyg.'], [e.days, 'dni'],
+            ].filter(([v]) => v > 0);
+            return (
+              <article key={habit.id} className="habit-card" style={{ borderColor: habit.color + '66' }}>
+                <div className="habit-head">
+                  <span className="habit-icon" style={{ background: habit.color + '22' }}>{habit.icon}</span>
+                  <div>
+                    <div className="habit-name">{habit.name}</div>
+                    {habit.description && <div className="habit-desc">{habit.description}</div>}
+                  </div>
+                </div>
+                {units.length > 0 && (
+                  <div className="habit-units">
+                    {units.map(([v, label]) => (
+                      <span key={label}><strong style={{ color: habit.color }}>{v}</strong> {label}</span>
+                    ))}
+                  </div>
+                )}
+                <div className="habit-clock" style={{ color: habit.color }}>
+                  {String(e.hours).padStart(2, '0')}:{String(e.minutes).padStart(2, '0')}:{String(e.seconds).padStart(2, '0')}
+                </div>
+                <div className="habit-meta">
+                  od {new Date(habit.started_at).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                  {' · '}łącznie {e.totalDays} {e.totalDays === 1 ? 'dzień' : 'dni'}
+                </div>
+                <div className="habit-actions">
+                  <button onClick={() => reset(habit)}>↺ Reset</button>
+                  <button onClick={() => openEdit(habit)}>✏️ Edytuj</button>
+                  <button onClick={() => share(habit)}>💕 Udostępnij</button>
+                  <button className="danger" onClick={() => remove(habit)} aria-label="Usuń">🗑</button>
+                </div>
+              </article>
             );
           })}
         </div>
