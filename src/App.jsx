@@ -108,12 +108,112 @@ function fileToPhoto(file) {
   });
 }
 
+
+function AuthScreen() {
+  const [mode, setMode] = useState('login'); // login | register
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [captcha, setCaptcha] = useState(() => ({
+    a: Math.floor(Math.random() * 8) + 2,
+    b: Math.floor(Math.random() * 8) + 2,
+  }));
+  const [captchaAnswer, setCaptchaAnswer] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  const newCaptcha = () => {
+    setCaptcha({ a: Math.floor(Math.random() * 8) + 2, b: Math.floor(Math.random() * 8) + 2 });
+    setCaptchaAnswer('');
+  };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setMessage('');
+    if (mode === 'register' && Number(captchaAnswer) !== captcha.a + captcha.b) {
+      setMessage('Błędny wynik captcha — spróbuj jeszcze raz.');
+      newCaptcha();
+      return;
+    }
+    setBusy(true);
+    const fn = mode === 'register' ? 'signUp' : 'signInWithPassword';
+    const { error } = await supabase.auth[fn]({ email: email.trim(), password });
+    setBusy(false);
+    if (error) {
+      const map = {
+        'Invalid login credentials': 'Błędny e-mail lub hasło.',
+        'User already registered': 'Konto z tym e-mailem już istnieje — zaloguj się.',
+        'Password should be at least 6 characters.': 'Hasło musi mieć co najmniej 6 znaków.',
+      };
+      setMessage(map[error.message] || error.message);
+      if (mode === 'register') newCaptcha();
+    }
+  };
+
+  const oauth = async (provider) => {
+    setMessage('');
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) setMessage('Ta metoda logowania nie jest jeszcze włączona. Spróbuj e-mailem.');
+  };
+
+  return (
+    <main className="auth-page">
+      <div className="auth-card">
+        <div className="auth-logo"><span className="logo-mark">◈</span> Life Organiser</div>
+        <p className="auth-subtitle">Zaloguj się, aby zobaczyć swoje zadania i cele.</p>
+
+        <div className="auth-tabs">
+          <button className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>Logowanie</button>
+          <button className={mode === 'register' ? 'active' : ''} onClick={() => setMode('register')}>Rejestracja</button>
+        </div>
+
+        <form className="auth-form" onSubmit={submit}>
+          <input type="email" placeholder="E-mail" autoComplete="email" required
+            value={email} onChange={(e) => setEmail(e.target.value)} />
+          <input type="password" placeholder="Hasło (min. 6 znaków)"
+            autoComplete={mode === 'register' ? 'new-password' : 'current-password'} required
+            value={password} onChange={(e) => setPassword(e.target.value)} />
+          {mode === 'register' && (
+            <label className="captcha-label">
+              Ile to {captcha.a} + {captcha.b}?
+              <input type="number" inputMode="numeric" required placeholder="Wynik"
+                value={captchaAnswer} onChange={(e) => setCaptchaAnswer(e.target.value)} />
+            </label>
+          )}
+          {message && <div className="auth-message">{message}</div>}
+          <button className="primary-btn auth-submit" type="submit" disabled={busy}>
+            {busy ? 'Chwileczkę…' : mode === 'register' ? 'Załóż konto' : 'Zaloguj się'}
+          </button>
+        </form>
+
+        <div className="auth-divider"><span>albo</span></div>
+        <div className="oauth-buttons">
+          <button onClick={() => oauth('google')}><span className="oauth-icon">G</span> Kontynuuj z Google</button>
+          <button onClick={() => oauth('facebook')}><span className="oauth-icon fb">f</span> Kontynuuj z Facebookiem</button>
+          <button onClick={() => oauth('github')}><span className="oauth-icon gh">⌥</span> Kontynuuj z GitHubem</button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
 export default function App() {
   const [view, setView] = useState('home');
   const [theme, setTheme] = useState(() => localStorage.getItem('lo-theme') || 'dark');
   const [tasks, setTasks] = useState([]);
   const [goals, setGoals] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState(undefined); // undefined = sprawdzam sesję, null = wylogowany
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => setUser(data.session?.user ?? null));
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
+    });
+    return () => sub.subscription.unsubscribe();
+  }, []);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -134,7 +234,7 @@ export default function App() {
     setLoading(false);
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { if (user) load(); }, [user]);
 
   const sortedTasks = useMemo(() => {
     const byDeadline = (a, b) => {
@@ -157,15 +257,21 @@ export default function App() {
         </button>
         <div className="topbar-actions">
           <InstallButton />
+          {user && (
+            <button className="back-btn" onClick={() => supabase.auth.signOut()}>Wyloguj</button>
+          )}
           {view !== 'home' && (
             <button className="back-btn" onClick={() => setView('home')}>← Menu</button>
           )}
         </div>
       </header>
 
-      {error && <div className="error-banner">{error}</div>}
+      {error && user && <div className="error-banner">{error}</div>}
 
-      {view === 'home' && (
+      {user === undefined && <p className="muted" style={{ textAlign: 'center', marginTop: '3rem' }}>Ładowanie…</p>}
+      {user === null && <AuthScreen />}
+
+      {user && view === 'home' && (
         <main className="home">
           <h1 className="home-title">Cześć! Co dziś organizujemy?</h1>
           <div className="menu-grid">
@@ -195,13 +301,13 @@ export default function App() {
         </main>
       )}
 
-      {view === 'kanban' && (
+      {user && view === 'kanban' && (
         <Kanban tasks={sortedTasks} loading={loading} reload={load} setTasks={setTasks} />
       )}
-      {view === 'goals' && (
+      {user && view === 'goals' && (
         <Goals goals={goals} loading={loading} reload={load} setGoals={setGoals} />
       )}
-      {view === 'settings' && (
+      {user && view === 'settings' && (
         <main className="settings">
           <h1 className="page-title">Ustawienia</h1>
           <div className="settings-card">

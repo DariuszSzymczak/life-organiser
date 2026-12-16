@@ -258,3 +258,55 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); border-color: tr
 @media (prefers-reduced-motion: reduce) {
   .task-card.urgent, .goal-card:hover, .progress-fill::after { animation: none; }
 }
+
+/* Logowanie */
+.auth-page { display: flex; justify-content: center; padding: 2rem 0 1rem; }
+.auth-card {
+  width: 100%; max-width: 420px;
+  background: var(--tile); border: 1px solid var(--border); border-radius: 22px;
+  padding: 2rem 1.6rem; box-shadow: var(--shadow);
+}
+.auth-logo { font-size: 1.6rem; font-weight: 800; text-align: center; }
+.auth-subtitle { color: var(--muted); text-align: center; margin: 0.6rem 0 1.4rem; }
+.auth-tabs {
+  display: flex; background: var(--tile-2); border: 1px solid var(--border);
+  border-radius: 999px; padding: 4px; margin-bottom: 1.2rem;
+}
+.auth-tabs button {
+  flex: 1; background: none; border: none; color: var(--muted);
+  border-radius: 999px; padding: 0.6rem; font-weight: 800; font-size: 0.95rem;
+}
+.auth-tabs button.active { background: var(--accent); color: var(--accent-text); }
+.auth-form { display: flex; flex-direction: column; gap: 0.8rem; }
+.captcha-label { display: flex; align-items: center; gap: 0.7rem; font-weight: 800; }
+.captcha-label input { flex: 1; min-width: 0; }
+.auth-message {
+  background: rgba(255, 107, 107, 0.14); color: #ff8f8f;
+  border: 1px solid rgba(255, 107, 107, 0.4); border-radius: 10px;
+  padding: 0.65rem 0.85rem; font-size: 0.92rem; font-weight: 600;
+}
+:root[data-theme='light'] .auth-message { color: #b3261e; }
+.auth-submit { width: 100%; padding: 0.85rem; }
+.auth-divider {
+  display: flex; align-items: center; gap: 0.8rem;
+  color: var(--muted); margin: 1.3rem 0; font-size: 0.9rem;
+}
+.auth-divider::before, .auth-divider::after {
+  content: ''; flex: 1; height: 1px; background: var(--border);
+}
+.oauth-buttons { display: flex; flex-direction: column; gap: 0.65rem; }
+.oauth-buttons button {
+  display: flex; align-items: center; justify-content: center; gap: 0.65rem;
+  background: var(--tile-2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 999px;
+  padding: 0.75rem 1rem; font-weight: 700; font-size: 0.98rem;
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+.oauth-buttons button:hover { border-color: var(--accent); transform: translateY(-1px); }
+.oauth-icon {
+  width: 24px; height: 24px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: #fff; color: #4285f4; font-weight: 800; font-size: 0.9rem;
+}
+.oauth-icon.fb { background: #1877f2; color: #fff; }
+.oauth-icon.gh { background: #24292f; color: #fff; }
