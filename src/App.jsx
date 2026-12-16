@@ -189,6 +189,7 @@ function AuthScreen() {
         </form>
 
         <div className="auth-divider"><span>albo</span></div>
+        <p className="auth-privacy"><a href="/prywatnosc.html" target="_blank" rel="noopener noreferrer">Polityka prywatności</a></p>
         <div className="oauth-buttons">
           <button onClick={() => oauth('google')}><span className="oauth-icon">G</span> Kontynuuj z Google</button>
           <button onClick={() => oauth('facebook')}><span className="oauth-icon fb">f</span> Kontynuuj z Facebookiem</button>
