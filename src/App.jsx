@@ -207,6 +207,7 @@ export default function App() {
   const [habits, setHabits] = useState([]);
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState(undefined); // undefined = sprawdzam sesję, null = wylogowany
+  const userName = (user?.user_metadata?.full_name || user?.user_metadata?.name || user?.email?.split('@')[0] || '').split(' ')[0];
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setUser(data.session?.user ?? null));
@@ -276,36 +277,36 @@ export default function App() {
 
       {user && view === 'home' && (
         <main className="home">
-          <h1 className="home-title">Cześć! Co dziś organizujemy?</h1>
+          <h1 className="home-title">Cześć {userName}! Co dziś organizujemy?</h1>
           <div className="menu-grid">
             <button className="menu-tile" onClick={() => setView('kanban')}>
               <span className="menu-icon">🗂️</span>
-              <span className="menu-name">Tablica Kanban</span>
+              <span className="menu-text"><span className="menu-name">Tablica Kanban</span>
               <span className="menu-desc">
                 {openTasks.length} zadań w toku
                 {todayTasks.length > 0 ? ` · ${todayTasks.length} na dziś!` : ''}
-              </span>
+              </span></span>
             </button>
             <button className="menu-tile" onClick={() => setView('goals')}>
               <span className="menu-icon">🎯</span>
-              <span className="menu-name">Cele finansowe</span>
+              <span className="menu-text"><span className="menu-name">Cele finansowe</span>
               <span className="menu-desc">
                 {goals.length === 0
                   ? 'Dodaj swój pierwszy cel'
                   : `Uzbierane: ${money(goals.reduce((s, g) => s + Number(g.saved || 0), 0))}`}
-              </span>
+              </span></span>
             </button>
             <button className="menu-tile" onClick={() => setView('habits')}>
               <span className="menu-icon">⏱️</span>
-              <span className="menu-name">Stoper nawyków</span>
+              <span className="menu-text"><span className="menu-name">Stoper nawyków</span>
               <span className="menu-desc">
                 {habits.length === 0 ? 'Dodaj pierwszy nawyk' : `${habits.length} ${habits.length === 1 ? 'stoper' : 'stopery'} w toku`}
-              </span>
+              </span></span>
             </button>
             <button className="menu-tile" onClick={() => setView('settings')}>
               <span className="menu-icon">⚙️</span>
-              <span className="menu-name">Ustawienia</span>
-              <span className="menu-desc">Motyw {theme === 'dark' ? 'ciemny' : 'jasny'}</span>
+              <span className="menu-text"><span className="menu-name">Ustawienia</span>
+              <span className="menu-desc">Motyw {theme === 'dark' ? 'ciemny' : 'jasny'}</span></span>
             </button>
           </div>
         </main>
