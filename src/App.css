@@ -74,6 +74,15 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); border-color: tr
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 .page-head .page-title { margin-right: auto; }
 
+.install-wrap { margin-bottom: 1rem; }
+.install-btn {
+  width: 100%; background: var(--accent); color: var(--accent-text);
+  border: none; border-radius: 16px; padding: 0.95rem 1.2rem;
+  font-weight: 800; font-size: 1rem; box-shadow: var(--shadow);
+  transition: transform 0.2s ease;
+}
+.install-btn:hover { transform: translateY(-2px); }
+.install-hint { color: var(--muted); margin: 0.7rem 0.2rem 0; line-height: 1.5; font-size: 0.95rem; }
 .menu-grid { display: grid; grid-template-columns: 1fr; gap: 1rem; }
 @media (min-width: 720px) { .menu-grid { grid-template-columns: repeat(3, 1fr); } }
 .menu-tile {

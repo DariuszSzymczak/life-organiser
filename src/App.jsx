@@ -8,6 +8,57 @@ const COLUMNS = [
   { id: 'done', title: 'Zrobione' },
 ];
 
+function InstallButton() {
+  const [deferred, setDeferred] = useState(null);
+  const [showHint, setShowHint] = useState(false);
+  const [installed, setInstalled] = useState(
+    () =>
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true,
+  );
+
+  useEffect(() => {
+    const onPrompt = (e) => {
+      e.preventDefault();
+      setDeferred(e);
+    };
+    const onInstalled = () => setInstalled(true);
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  if (installed) return null;
+
+  const install = async () => {
+    if (deferred) {
+      deferred.prompt();
+      const choice = await deferred.userChoice;
+      if (choice.outcome === 'accepted') setInstalled(true);
+      setDeferred(null);
+    } else {
+      setShowHint((s) => !s);
+    }
+  };
+
+  return (
+    <div className="install-wrap">
+      <button className="install-btn" onClick={install}>
+        📲 Zainstaluj na ekranie głównym
+      </button>
+      {showHint && (
+        <p className="install-hint">
+          Na Androidzie: menu przeglądarki (⋮) → „Zainstaluj aplikację”.
+          Na iPhonie: w Safari przycisk Udostępnij → „Do ekranu początkowego”.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function todayStr() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -114,6 +165,7 @@ export default function App() {
       {view === 'home' && (
         <main className="home">
           <h1 className="home-title">Cześć! Co dziś organizujemy?</h1>
+          <InstallButton />
           <div className="menu-grid">
             <button className="menu-tile" onClick={() => setView('kanban')}>
               <span className="menu-icon">🗂️</span>
