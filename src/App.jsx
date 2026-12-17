@@ -208,7 +208,7 @@ function fileToPhoto(file) {
 }
 
 
-function DailyHabitRow({ habit, done, onToggle, onDelete }) {
+function DailyHabitRow({ habit, done, onToggle, onDelete, history }) {
   return (
     <li className={`daily-row${done ? ' done' : ''}`}>
       <button
@@ -223,6 +223,24 @@ function DailyHabitRow({ habit, done, onToggle, onDelete }) {
       <button type="button" className="daily-name" onClick={onToggle}>
         {habit.name}
       </button>
+      {history && (
+        <span className="daily-history" aria-label={history.label}>
+          {history.streak >= 2 && (
+            <span className="daily-streak" title={`Seria: ${history.streak} dni z rzędu`}>
+              🔥{history.streak}
+            </span>
+          )}
+          <span className="daily-dots" aria-hidden="true">
+            {history.days.map((day) => (
+              <span
+                key={day.date}
+                className={`daily-dot ${day.state}`}
+                title={`${formatDate(day.date)}: ${day.state === 'done' ? 'wykonane' : day.state === 'missed' ? 'niewykonane' : 'brak danych'}`}
+              />
+            ))}
+          </span>
+        </span>
+      )}
       {onDelete && (
         <button
           type="button"
@@ -251,6 +269,32 @@ function DailyHabits({
   const doneOn = (habitId, day) =>
     logs.some((log) => log.habit_id === habitId && log.day === day && log.done);
   const doneToday = habits.filter((habit) => doneOn(habit.id, today)).length;
+  // Ostatnie 7 dni jako kropki + seria dni z rzędu. Dni sprzed dodania
+  // nawyku i dzisiejszy jeszcze nieodznaczony nie liczą się jako porażka,
+  // a seria nie gaśnie rano, zanim zdążysz odhaczyć dzisiejszy dzień.
+  const historyFor = (habit) => {
+    const created = habit.created_at ? localDateStr(habit.created_at) : null;
+    const days = [-6, -5, -4, -3, -2, -1, 0].map((offset) => {
+      const date = dateStr(offset);
+      const state = doneOn(habit.id, date)
+        ? 'done'
+        : (created && date < created) || offset === 0
+          ? 'pending'
+          : 'missed';
+      return { date, state };
+    });
+    let streak = 0;
+    for (let offset = doneOn(habit.id, today) ? 0 : -1; offset >= -29; offset -= 1) {
+      const date = dateStr(offset);
+      if ((created && date < created) || !doneOn(habit.id, date)) break;
+      streak += 1;
+    }
+    return {
+      days,
+      streak,
+      label: `Ostatnie 7 dni: ${days.filter((d) => d.state === 'done').length} wykonanych${streak >= 2 ? `, seria ${streak} dni` : ''}`,
+    };
+  };
   // Wczoraj pytamy tylko o nawyki, które wczoraj już istniały
   // i nie zostały jeszcze odhaczone.
   const yesterdayHabits = habits.filter(
@@ -426,6 +470,7 @@ function DailyHabits({
                 done={doneOn(habit.id, today)}
                 onToggle={() => toggleToday(habit)}
                 onDelete={() => removeHabit(habit)}
+                history={historyFor(habit)}
               />
             ))}
           </ul>
@@ -591,6 +636,8 @@ export default function App() {
   const [dailyLogs, setDailyLogs] = useState([]);
   const [dailyCheckinToday, setDailyCheckinToday] = useState(false);
   const [coinTotal, setCoinTotal] = useState(null); // suma srebrnych monet
+  const [rewards, setRewards] = useState([]);
+  const [purchases, setPurchases] = useState([]);
   const [coinToasts, setCoinToasts] = useState([]);
   const [today, setToday] = useState(todayStr());
   const [loading, setLoading] = useState(true);
@@ -672,29 +719,51 @@ export default function App() {
     return revoked;
   };
 
+  const spendCoins = async (reward) => {
+    const price = Number(reward.price_silver || 0);
+    if (!price || coinTotal === null || coinTotal < price) return false;
+    const { data, error } = await supabase
+      .from('coin_transactions')
+      .insert({
+        amount: -price,
+        source: 'shop',
+        source_key: `shop:${crypto.randomUUID()}`,
+        label: `Nagroda „${reward.name}”`,
+        day: todayStr(),
+      })
+      .select('amount, source, label, day, created_at')
+      .single();
+    if (error || !data) return false;
+    setCoinTotal((prev) => (prev === null ? prev : Math.max(0, prev - price)));
+    setPurchases((prev) => [data, ...prev]);
+    showCoinToasts([{ amount: -price, label: `Kupiono: ${reward.name} 🎁` }]);
+    return true;
+  };
+
   const load = async () => {
     setLoading(true);
     const todayNow = todayStr();
-    const yesterday = dateStr(-1);
     setToday(todayNow);
-    const [t, g, h, dh, dl, dc, coins, visit, doneLogs] = await Promise.all([
+    const [t, g, h, dh, dl, dc, coins, visit, doneLogs, rw] = await Promise.all([
       supabase.from('tasks').select('*').order('created_at', { ascending: true }),
       supabase.from('goals').select('*').order('created_at', { ascending: true }),
       supabase.from('habits').select('*').order('created_at', { ascending: true }),
       supabase.from('daily_habits').select('*').order('created_at', { ascending: true }),
-      supabase.from('daily_habit_logs').select('*').in('day', [yesterday, todayNow]),
+      supabase.from('daily_habit_logs').select('*').gte('day', dateStr(-29)).lte('day', todayNow),
       supabase.from('daily_checkins').select('*').eq('day', todayNow).maybeSingle(),
       supabase.from('coin_transactions').select('amount, source, source_key, label, day, created_at'),
       supabase.from('dashboard_visits').select('*').eq('day', todayNow).maybeSingle(),
       supabase.from('daily_habit_logs').select('habit_id, day').eq('done', true),
+      supabase.from('rewards').select('*').order('price_silver', { ascending: true }),
     ]);
-    if (t.error || g.error || dh.error || dl.error || dc.error || coins.error || visit.error) {
+    if (t.error || g.error || dh.error || dl.error || dc.error || coins.error || visit.error || rw.error) {
       setError('Nie udało się pobrać danych z bazy. Sprawdź połączenie i odśwież.');
     } else setError('');
     if (t.data) setTasks(t.data);
     if (g.data) setGoals(g.data);
     if (h.data) setHabits(h.data);
     if (dh.data) setDailyHabits(dh.data);
+    if (rw.data) setRewards(rw.data);
     if (dl.data) setDailyLogs(dl.data);
     setDailyCheckinToday(Boolean(dc.data));
 
@@ -729,6 +798,11 @@ export default function App() {
         })),
     ];
     const existingCoins = coins.data || [];
+    setPurchases(
+      existingCoins
+        .filter((row) => row.source === 'shop')
+        .sort((a, b) => new Date(b.created_at) - new Date(a.created_at)),
+    );
     const existingTotal = existingCoins.reduce((sum, row) => sum + Number(row.amount || 0), 0);
     setCoinTotal(existingTotal);
     const awardedNow = await awardCoins(dueAwards, { toast: false });
@@ -897,6 +971,13 @@ export default function App() {
                 {habits.length === 0 ? 'Dodaj pierwszy nawyk' : `${habits.length} ${habits.length === 1 ? 'stoper' : 'stopery'} w toku`}
               </span></span>
             </button>
+            <button className="menu-tile" onClick={() => setView('shop')}>
+              <span className="menu-icon">🎁</span>
+              <span className="menu-text"><span className="menu-name">Sklepik nagród</span>
+              <span className="menu-desc">
+                {rewards.length === 0 ? 'Dodaj pierwszą nagrodę za monety' : `${rewards.length} ${rewards.length === 1 ? 'nagroda' : 'nagród'} do kupienia`}
+              </span></span>
+            </button>
             <button className="menu-tile" onClick={() => setView('settings')}>
               <span className="menu-icon">⚙️</span>
               <span className="menu-text"><span className="menu-name">Ustawienia</span>
@@ -914,6 +995,18 @@ export default function App() {
       )}
       {user && view === 'habits' && (
         <Habits habits={habits} loading={loading} reload={load} setHabits={setHabits} />
+      )}
+      {user && view === 'shop' && (
+        <Shop
+          rewards={rewards}
+          setRewards={setRewards}
+          purchases={purchases}
+          coinTotal={coinTotal}
+          goldCoins={goldCoins}
+          silverCoins={silverCoins}
+          spendCoins={spendCoins}
+          loading={loading}
+        />
       )}
       {user && view === 'settings' && (
         <main className="settings">
@@ -1320,6 +1413,213 @@ function Habits({ habits, loading, reload, setHabits }) {
             </section>
           </div>
         </>
+      )}
+    </main>
+  );
+}
+
+const REWARD_ICONS = ['🎁', '🍕', '📺', '🎮', '🍦', '🎬', '🛋️', '🍔', '🎧', '📚', '🏖️', '🍰'];
+const REWARD_EXAMPLES = [
+  { name: 'Odcinek anime bez wyrzutów sumienia', icon: '📺', price: 20, currency: 'silver' },
+  { name: 'Pizza', icon: '🍕', price: 50, currency: 'silver' },
+  { name: 'Dzień totalnego lenistwa', icon: '🛋️', price: 1, currency: 'gold' },
+];
+
+function Shop({ rewards, setRewards, purchases, coinTotal, goldCoins, silverCoins, spendCoins, loading }) {
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState({ name: '', description: '', icon: '🎁', price: '', currency: 'silver' });
+  const [saving, setSaving] = useState(false);
+  const [buyingId, setBuyingId] = useState(null);
+  const [message, setMessage] = useState('');
+
+  const openAdd = (example = null) => {
+    setForm(example
+      ? { name: example.name, description: '', icon: example.icon, price: String(example.price), currency: example.currency }
+      : { name: '', description: '', icon: '🎁', price: '', currency: 'silver' });
+    setShowForm(true);
+    setMessage('');
+  };
+
+  const addReward = async (e) => {
+    e.preventDefault();
+    const priceValue = Math.floor(Number(form.price));
+    if (!form.name.trim() || !(priceValue > 0) || saving) return;
+    setSaving(true);
+    const { data, error } = await supabase
+      .from('rewards')
+      .insert({
+        name: form.name.trim(),
+        description: form.description.trim(),
+        icon: form.icon,
+        price_silver: form.currency === 'gold' ? priceValue * 100 : priceValue,
+      })
+      .select()
+      .single();
+    setSaving(false);
+    if (error) {
+      setMessage('Nie udało się dodać nagrody. Sprawdź połączenie i spróbuj jeszcze raz.');
+      return;
+    }
+    setRewards((prev) => [...prev, data].sort((a, b) => a.price_silver - b.price_silver));
+    setShowForm(false);
+    setMessage('');
+  };
+
+  const removeReward = async (reward) => {
+    if (!confirm(`Usunąć nagrodę „${reward.name}” ze sklepiku?`)) return;
+    setRewards((prev) => prev.filter((r) => r.id !== reward.id));
+    const { error } = await supabase.from('rewards').delete().eq('id', reward.id);
+    if (error) setMessage('Nie udało się usunąć nagrody. Odśwież stronę i spróbuj jeszcze raz.');
+  };
+
+  const buy = async (reward) => {
+    const price = Number(reward.price_silver || 0);
+    if (buyingId || coinTotal === null || coinTotal < price) return;
+    if (!confirm(`Kupić „${reward.name}” za ${price} srebrnych monet?`)) return;
+    setBuyingId(reward.id);
+    const ok = await spendCoins(reward);
+    setBuyingId(null);
+    setMessage(ok ? '' : 'Nie udało się kupić nagrody. Sprawdź połączenie i spróbuj jeszcze raz.');
+  };
+
+  const priceLabel = (reward) => {
+    const price = Number(reward.price_silver || 0);
+    return price >= 100 && price % 100 === 0
+      ? { type: 'gold', amount: price / 100 }
+      : { type: 'silver', amount: price };
+  };
+
+  return (
+    <main className="shop-page">
+      <div className="page-head">
+        <h1 className="page-title">Sklepik nagród</h1>
+        <button className="primary-btn" onClick={() => (showForm ? setShowForm(false) : openAdd())}>
+          {showForm ? 'Zamknij' : '+ Nowa nagroda'}
+        </button>
+      </div>
+
+      <div className="shop-balance">
+        <span>Twoje saldo:</span>
+        <CoinIcon type="gold" size={30} />
+        <strong>{goldCoins === null ? '…' : goldCoins}</strong>
+        <CoinIcon type="silver" size={30} />
+        <strong>{silverCoins === null ? '…' : silverCoins}</strong>
+        <span className="shop-balance-hint">100 srebrnych = 1 złota</span>
+      </div>
+
+      {showForm && (
+        <form className="form-card" onSubmit={addReward}>
+          <input placeholder="Nazwa nagrody *" value={form.name} required maxLength={80}
+            onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <input placeholder="Krótki opis (opcjonalnie)" value={form.description} maxLength={160}
+            onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          <div className="shop-price-row">
+            <label className="field-label">
+              Cena
+              <input type="number" min="1" step="1" inputMode="numeric" placeholder="np. 20"
+                value={form.price} required
+                onChange={(e) => setForm({ ...form, price: e.target.value })} />
+            </label>
+            <div className="field-label">Waluta
+              <div className="kind-picker shop-currency">
+                <button type="button"
+                  className={form.currency === 'silver' ? 'active' : ''}
+                  onClick={() => setForm({ ...form, currency: 'silver' })}>
+                  <CoinIcon type="silver" size={22} /> Srebrne
+                </button>
+                <button type="button"
+                  className={form.currency === 'gold' ? 'active' : ''}
+                  onClick={() => setForm({ ...form, currency: 'gold' })}>
+                  <CoinIcon type="gold" size={22} /> Złote
+                </button>
+              </div>
+            </div>
+          </div>
+          <div className="field-label">Ikona
+            <div className="icon-picker">
+              {REWARD_ICONS.map((icon) => (
+                <button type="button" key={icon}
+                  className={form.icon === icon ? 'active' : ''}
+                  onClick={() => setForm({ ...form, icon })}>{icon}</button>
+              ))}
+            </div>
+          </div>
+          <button className="primary-btn" type="submit" disabled={saving}>
+            {saving ? 'Zapisuję…' : 'Dodaj nagrodę'}
+          </button>
+        </form>
+      )}
+
+      {message && <div className="daily-message">{message}</div>}
+
+      {loading && rewards.length === 0 ? (
+        <p className="muted">Ładowanie sklepiku…</p>
+      ) : rewards.length === 0 ? (
+        <div className="habits-empty">
+          <h2>Sklepik jest jeszcze pusty!</h2>
+          <p className="muted">Dodaj własną nagrodę albo wybierz przykład:</p>
+          <div className="habit-examples">
+            {REWARD_EXAMPLES.map((ex) => (
+              <button key={ex.name} onClick={() => openAdd(ex)}>
+                {ex.icon} {ex.name} — {ex.price} {ex.currency === 'gold' ? 'złota' : 'srebrnych'}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="shop-grid">
+          {rewards.map((reward) => {
+            const price = Number(reward.price_silver || 0);
+            const label = priceLabel(reward);
+            const affordable = coinTotal !== null && coinTotal >= price;
+            return (
+              <article key={reward.id} className={`shop-card${affordable ? '' : ' locked'}`}>
+                <div className="shop-card-head">
+                  <span className="shop-icon">{reward.icon || '🎁'}</span>
+                  <button className="daily-delete" aria-label={`Usuń nagrodę: ${reward.name}`}
+                    onClick={() => removeReward(reward)}>×</button>
+                </div>
+                <div className="shop-name">{reward.name}</div>
+                {reward.description && <div className="shop-desc">{reward.description}</div>}
+                <div className="shop-price">
+                  <CoinIcon type={label.type} size={30} />
+                  <strong>{label.amount}</strong>
+                  <span>{label.type === 'gold' ? (label.amount === 1 ? 'złota moneta' : 'złotych monet') : 'srebrnych monet'}</span>
+                </div>
+                <button
+                  className="primary-btn shop-buy"
+                  disabled={!affordable || buyingId === reward.id}
+                  onClick={() => buy(reward)}
+                >
+                  {buyingId === reward.id
+                    ? 'Kupuję…'
+                    : affordable
+                      ? 'Kup nagrodę 🎁'
+                      : `Brakuje ${price - (coinTotal || 0)} srebrnych`}
+                </button>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {purchases.length > 0 && (
+        <section className="shop-history">
+          <h2>Ostatnie zakupy</h2>
+          <ul>
+            {purchases.slice(0, 10).map((purchase, index) => (
+              <li key={`${purchase.created_at}-${index}`}>
+                <span>{purchase.label.replace(/^Nagroda /, '')}</span>
+                <span className="shop-history-meta">
+                  {purchase.created_at
+                    ? new Date(purchase.created_at).toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric' })
+                    : ''}
+                  {' · '}{purchase.amount} srebrnych
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </main>
   );
