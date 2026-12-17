@@ -74,6 +74,95 @@ function localDateStr(iso) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function addDaysStr(day, days) {
+  const d = new Date(day + 'T00:00:00');
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function diffDaysStr(fromDay, toDay) {
+  const a = new Date(fromDay + 'T00:00:00');
+  const b = new Date(toDay + 'T00:00:00');
+  return Math.round((b - a) / 86400000);
+}
+
+// Srebrna i złota moneta z kotkiem. 100 srebrnych = 1 złota.
+function CoinIcon({ type = 'silver', size = 26 }) {
+  const gold = type === 'gold';
+  const face = gold ? '#ffd84d' : '#d9e2ee';
+  const rim = gold ? '#d99a00' : '#8fa3b8';
+  const cat = gold ? '#a96f00' : '#6f8299';
+  return (
+    <svg
+      className="coin-icon"
+      width={size}
+      height={size}
+      viewBox="0 0 48 48"
+      role="img"
+      aria-label={gold ? 'Złota moneta z kotkiem' : 'Srebrna moneta z kotkiem'}
+    >
+      <circle cx="24" cy="24" r="21" fill={face} stroke={rim} strokeWidth="3" />
+      <circle cx="24" cy="24" r="16.5" fill="none" stroke={rim} strokeWidth="1.4" strokeDasharray="2.5 2.5" opacity="0.75" />
+      <path d="M15 17 L17.5 10 L22 15 Z" fill={cat} />
+      <path d="M33 17 L30.5 10 L26 15 Z" fill={cat} />
+      <ellipse cx="24" cy="26" rx="10" ry="8.5" fill={cat} />
+      <circle cx="20.3" cy="25" r="1.5" fill={face} />
+      <circle cx="27.7" cy="25" r="1.5" fill={face} />
+      <path d="M22.8 29 Q24 30.2 25.2 29" fill="none" stroke={face} strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M13.5 28 L18 29 M13.8 31.5 L18.2 30.6 M34.5 28 L30 29 M34.2 31.5 L29.8 30.6" stroke={cat} strokeWidth="1.3" strokeLinecap="round" />
+      <ellipse cx="17" cy="13" rx="5" ry="2.6" fill="#ffffff" opacity="0.45" transform="rotate(-28 17 13)" />
+    </svg>
+  );
+}
+
+const COIN_SOURCE_LABELS = {
+  daily_habits: 'Codzienne nawyki',
+  kanban: 'Zadania przed deadlinem',
+  goals: 'Cele finansowe',
+  stopwatches: 'Stopery nawyków',
+};
+
+// Monety należne za stopery: 1 za każdy utrzymany dzień,
+// +5 co 7 dni i +10 co 30 dni utrzymania stopera.
+function stopwatchCoinAwards(habits, today) {
+  const awards = [];
+  for (const habit of habits) {
+    if (!habit.started_at) continue;
+    const startDay = localDateStr(habit.started_at);
+    const survived = Math.min(diffDaysStr(startDay, today), 3650);
+    for (let day = 1; day <= survived; day += 1) {
+      const awardDay = addDaysStr(startDay, day);
+      const base = `stopwatch:${habit.id}:${habit.started_at}`;
+      awards.push({
+        amount: 1,
+        source: 'stopwatches',
+        source_key: `${base}:day:${awardDay}`,
+        label: `Stoper „${habit.name}” utrzymany przez dzień`,
+        day: awardDay,
+      });
+      if (day % 7 === 0) {
+        awards.push({
+          amount: 5,
+          source: 'stopwatches',
+          source_key: `${base}:week:${day}`,
+          label: `Stoper „${habit.name}” przetrwał ${day} dni`,
+          day: awardDay,
+        });
+      }
+      if (day % 30 === 0) {
+        awards.push({
+          amount: 10,
+          source: 'stopwatches',
+          source_key: `${base}:month:${day}`,
+          label: `Stoper „${habit.name}” przetrwał ${day} dni`,
+          day: awardDay,
+        });
+      }
+    }
+  }
+  return awards;
+}
+
 function daysUntil(dateStr) {
   if (!dateStr) return null;
   const a = new Date(todayStr() + 'T00:00:00');
@@ -150,6 +239,7 @@ function DailyHabitRow({ habit, done, onToggle, onDelete }) {
 
 function DailyHabits({
   habits, setHabits, logs, setLogs, checkinToday, setCheckinToday, loading, today,
+  awardCoins, revokeCoins, showCoinToasts,
 }) {
   const yesterday = dateStr(-1);
   const [newName, setNewName] = useState('');
@@ -193,9 +283,18 @@ function DailyHabits({
     if (error) {
       applyLog(habit.id, today, !done);
       setMessage('Nie udało się zapisać. Sprawdź połączenie i spróbuj jeszcze raz.');
-    } else {
-      setMessage('');
+      return;
     }
+    setMessage('');
+    const coin = {
+      amount: 1,
+      source: 'daily_habits',
+      source_key: `daily-habit:${habit.id}:${today}`,
+      label: `Codzienny nawyk „${habit.name}”`,
+      day: today,
+    };
+    if (done) await awardCoins([coin]);
+    else await revokeCoins(coin);
   };
 
   const addHabit = async (e) => {
@@ -244,6 +343,8 @@ function DailyHabits({
     if (saving) return;
     setSaving(true);
     let failed = false;
+    const coinsToAward = [];
+    const coinsToRevoke = [];
     if (saveSelection) {
       for (const habit of yesterdayHabits) {
         const done = yesterdayDone(habit);
@@ -251,6 +352,15 @@ function DailyHabits({
         // eslint-disable-next-line no-await-in-loop
         const error = await saveLog(habit.id, yesterday, done);
         if (error) failed = true;
+        const coin = {
+          amount: 1,
+          source: 'daily_habits',
+          source_key: `daily-habit:${habit.id}:${yesterday}`,
+          label: `Codzienny nawyk „${habit.name}” (wczoraj)`,
+          day: yesterday,
+        };
+        if (done) coinsToAward.push(coin);
+        else coinsToRevoke.push(coin);
       }
     }
     const { error: checkinError } = await supabase
@@ -265,6 +375,16 @@ function DailyHabits({
     setPromptClosedFor(today);
     setYesterdaySelection(null);
     setMessage('');
+    if (coinsToAward.length > 0) {
+      const awarded = await awardCoins(coinsToAward, { toast: false });
+      if (awarded > 0) {
+        showCoinToasts([{ amount: awarded, label: 'Wczorajsze codzienne nawyki' }]);
+      }
+    }
+    for (const coin of coinsToRevoke) {
+      // eslint-disable-next-line no-await-in-loop
+      await revokeCoins(coin, { toast: false });
+    }
   };
 
   return (
@@ -470,6 +590,8 @@ export default function App() {
   const [dailyHabits, setDailyHabits] = useState([]);
   const [dailyLogs, setDailyLogs] = useState([]);
   const [dailyCheckinToday, setDailyCheckinToday] = useState(false);
+  const [coinTotal, setCoinTotal] = useState(null); // suma srebrnych monet
+  const [coinToasts, setCoinToasts] = useState([]);
   const [today, setToday] = useState(todayStr());
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState(undefined); // undefined = sprawdzam sesję, null = wylogowany
@@ -489,20 +611,84 @@ export default function App() {
     localStorage.setItem('lo-theme', theme);
   }, [theme]);
 
+  const showCoinToasts = (items) => {
+    const fresh = items
+      .filter((item) => item.amount !== 0)
+      .map((item, index) => ({
+        ...item,
+        id: `${Date.now()}-${index}-${Math.random().toString(36).slice(2, 8)}`,
+      }));
+    if (fresh.length === 0) return;
+    setCoinToasts((prev) => [...prev, ...fresh]);
+    for (const toast of fresh) {
+      window.setTimeout(() => {
+        setCoinToasts((prev) => prev.filter((t) => t.id !== toast.id));
+      }, 5600);
+    }
+  };
+
+  // Przyznaje monety raz za dane źródło (source_key jest unikalny),
+  // więc ponowne wejście na stronę nie dubluje nagród.
+  const awardCoins = async (awards, { toast = true } = {}) => {
+    if (!awards || awards.length === 0) return 0;
+    let awarded = 0;
+    for (let i = 0; i < awards.length; i += 200) {
+      const chunk = awards.slice(i, i + 200);
+      // eslint-disable-next-line no-await-in-loop
+      const { data, error } = await supabase
+        .from('coin_transactions')
+        .upsert(chunk, { onConflict: 'user_id,source_key', ignoreDuplicates: true })
+        .select('amount, source, label');
+      if (error) return awarded;
+      const inserted = data || [];
+      awarded += inserted.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+      if (toast && inserted.length > 0) {
+        const bySource = {};
+        for (const row of inserted) {
+          bySource[row.source] = (bySource[row.source] || 0) + Number(row.amount || 0);
+        }
+        showCoinToasts(
+          Object.entries(bySource).map(([source, amount]) => ({
+            amount,
+            label: COIN_SOURCE_LABELS[source] || 'Monety',
+          })),
+        );
+      }
+    }
+    if (awarded > 0) setCoinTotal((prev) => (prev === null ? prev : prev + awarded));
+    return awarded;
+  };
+
+  const revokeCoins = async (coin, { toast = true } = {}) => {
+    const { data, error } = await supabase
+      .from('coin_transactions')
+      .delete()
+      .eq('source_key', coin.source_key)
+      .select('amount');
+    if (error || !data || data.length === 0) return 0;
+    const revoked = data.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+    setCoinTotal((prev) => (prev === null ? prev : Math.max(0, prev - revoked)));
+    if (toast) showCoinToasts([{ amount: -revoked, label: coin.label }]);
+    return revoked;
+  };
+
   const load = async () => {
     setLoading(true);
     const todayNow = todayStr();
     const yesterday = dateStr(-1);
     setToday(todayNow);
-    const [t, g, h, dh, dl, dc] = await Promise.all([
+    const [t, g, h, dh, dl, dc, coins, visit, doneLogs] = await Promise.all([
       supabase.from('tasks').select('*').order('created_at', { ascending: true }),
       supabase.from('goals').select('*').order('created_at', { ascending: true }),
       supabase.from('habits').select('*').order('created_at', { ascending: true }),
       supabase.from('daily_habits').select('*').order('created_at', { ascending: true }),
       supabase.from('daily_habit_logs').select('*').in('day', [yesterday, todayNow]),
       supabase.from('daily_checkins').select('*').eq('day', todayNow).maybeSingle(),
+      supabase.from('coin_transactions').select('amount, source, source_key, label, day, created_at'),
+      supabase.from('dashboard_visits').select('*').eq('day', todayNow).maybeSingle(),
+      supabase.from('daily_habit_logs').select('habit_id, day').eq('done', true),
     ]);
-    if (t.error || g.error || dh.error || dl.error || dc.error) {
+    if (t.error || g.error || dh.error || dl.error || dc.error || coins.error || visit.error) {
       setError('Nie udało się pobrać danych z bazy. Sprawdź połączenie i odśwież.');
     } else setError('');
     if (t.data) setTasks(t.data);
@@ -511,6 +697,74 @@ export default function App() {
     if (dh.data) setDailyHabits(dh.data);
     if (dl.data) setDailyLogs(dl.data);
     setDailyCheckinToday(Boolean(dc.data));
+
+    // Nalicz należne monety: stopery za utrzymane dni, odhaczone
+    // codzienne nawyki, ukończone cele i zadania zrobione przed deadlinem.
+    const dueAwards = [
+      ...stopwatchCoinAwards(h.data || [], todayNow),
+      ...(doneLogs.data || []).map((log) => ({
+        amount: 1,
+        source: 'daily_habits',
+        source_key: `daily-habit:${log.habit_id}:${log.day}`,
+        label: 'Codzienny nawyk',
+        day: log.day,
+      })),
+      ...(g.data || [])
+        .filter((goal) => Number(goal.target) > 0 && Number(goal.saved) >= Number(goal.target))
+        .map((goal) => ({
+          amount: 5,
+          source: 'goals',
+          source_key: `goal:${goal.id}`,
+          label: `Cel finansowy „${goal.title}”`,
+          day: todayNow,
+        })),
+      ...(t.data || [])
+        .filter((task) => task.status === 'done' && task.deadline && daysUntil(task.deadline) >= 0)
+        .map((task) => ({
+          amount: 1,
+          source: 'kanban',
+          source_key: `task:${task.id}`,
+          label: `Zadanie „${task.title}” przed deadlinem`,
+          day: todayNow,
+        })),
+    ];
+    const existingCoins = coins.data || [];
+    const existingTotal = existingCoins.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+    setCoinTotal(existingTotal);
+    const awardedNow = await awardCoins(dueAwards, { toast: false });
+    setCoinTotal(existingTotal + awardedNow);
+
+    // Przy pierwszym wejściu na dashboard danego dnia spadają
+    // notyfikacje z podsumowaniem monet za dziś, łącznie per moduł.
+    if (!visit.data && !visit.error) {
+      await supabase
+        .from('dashboard_visits')
+        .upsert({ day: todayNow }, { onConflict: 'user_id,day', ignoreDuplicates: true });
+      const bySource = {};
+      for (const row of existingCoins) {
+        if (row.created_at && localDateStr(row.created_at) === todayNow) {
+          bySource[row.source] = (bySource[row.source] || 0) + Number(row.amount || 0);
+        }
+      }
+      // Monety naliczone przed chwilą (np. za stopery) też są dzisiejsze.
+      // Ich podział per moduł odtwarzamy z należnych nagród, których
+      // jeszcze nie było w bazie.
+      const existingKeys = new Set(existingCoins.map((row) => row.source_key));
+      for (const award of dueAwards) {
+        if (!existingKeys.has(award.source_key)) {
+          bySource[award.source] = (bySource[award.source] || 0) + award.amount;
+        }
+      }
+      const summary = Object.entries(bySource)
+        .filter(([, amount]) => amount > 0)
+        .map(([source, amount]) => ({
+          amount,
+          label: `Dziś: ${COIN_SOURCE_LABELS[source] || 'Monety'}`,
+        }));
+      if (summary.length > 0) {
+        window.setTimeout(() => showCoinToasts(summary), 450);
+      }
+    }
     setLoading(false);
   };
 
@@ -538,13 +792,54 @@ export default function App() {
 
   const openTasks = tasks.filter((t) => t.status !== 'done');
   const todayTasks = openTasks.filter((t) => daysUntil(t.deadline) === 0);
+  const goldCoins = coinTotal === null ? null : Math.floor(Math.max(0, coinTotal) / 100);
+  const silverCoins = coinTotal === null ? null : Math.max(0, coinTotal) % 100;
+  const avatarUrl = user?.user_metadata?.avatar_url || user?.user_metadata?.picture || '';
 
   return (
     <div className="app">
+      <div className="coin-toasts" aria-live="polite">
+        {coinToasts.map((toast) => (
+          <button
+            key={toast.id}
+            type="button"
+            className={`coin-toast${toast.amount < 0 ? ' negative' : ''}`}
+            onClick={() => setCoinToasts((prev) => prev.filter((t) => t.id !== toast.id))}
+          >
+            <CoinIcon type="silver" size={30} />
+            <span className="coin-toast-amount">
+              {toast.amount > 0 ? `+${toast.amount}` : toast.amount}
+            </span>
+            <span className="coin-toast-label">{toast.label}</span>
+          </button>
+        ))}
+      </div>
+
       <header className="topbar">
-        <button className="logo" onClick={() => setView('home')}>
-          <span className="logo-mark">◈</span> Life Organiser
-        </button>
+        {user ? (
+          <div className="topbar-user">
+            <button className="logo topbar-greeting" onClick={() => setView('home')}>
+              Cześć {userName}!
+            </button>
+            {avatarUrl ? (
+              <img className="topbar-avatar" src={avatarUrl} alt="" />
+            ) : (
+              <span className="topbar-avatar topbar-avatar-fallback" aria-hidden="true">
+                {(userName || '?').slice(0, 1).toUpperCase()}
+              </span>
+            )}
+            <span className="topbar-coins" title="100 srebrnych monet = 1 złota moneta">
+              <CoinIcon type="gold" size={28} />
+              <strong>{goldCoins === null ? '…' : goldCoins}</strong>
+              <CoinIcon type="silver" size={28} />
+              <strong>{silverCoins === null ? '…' : silverCoins}</strong>
+            </span>
+          </div>
+        ) : (
+          <button className="logo" onClick={() => setView('home')}>
+            <span className="logo-mark">◈</span> Life Organiser
+          </button>
+        )}
         <div className="topbar-actions">
           <InstallButton />
           {user && (
@@ -563,7 +858,7 @@ export default function App() {
 
       {user && view === 'home' && (
         <main className="home">
-          <h1 className="home-title">Cześć {userName}! Co dziś organizujemy?</h1>
+          <h1 className="home-title">Co dziś organizujemy?</h1>
           <div className="menu-grid">
             <DailyHabits
               habits={dailyHabits}
@@ -574,6 +869,9 @@ export default function App() {
               setCheckinToday={setDailyCheckinToday}
               loading={loading}
               today={today}
+              awardCoins={awardCoins}
+              revokeCoins={revokeCoins}
+              showCoinToasts={showCoinToasts}
             />
             <button className="menu-tile" onClick={() => setView('kanban')}>
               <span className="menu-icon">🗂️</span>
@@ -609,10 +907,10 @@ export default function App() {
       )}
 
       {user && view === 'kanban' && (
-        <Kanban tasks={sortedTasks} loading={loading} reload={load} setTasks={setTasks} />
+        <Kanban tasks={sortedTasks} loading={loading} reload={load} setTasks={setTasks} awardCoins={awardCoins} revokeCoins={revokeCoins} />
       )}
       {user && view === 'goals' && (
-        <Goals goals={goals} loading={loading} reload={load} setGoals={setGoals} />
+        <Goals goals={goals} loading={loading} reload={load} setGoals={setGoals} awardCoins={awardCoins} revokeCoins={revokeCoins} />
       )}
       {user && view === 'habits' && (
         <Habits habits={habits} loading={loading} reload={load} setHabits={setHabits} />
@@ -636,7 +934,7 @@ export default function App() {
   );
 }
 
-function Kanban({ tasks, loading, reload, setTasks }) {
+function Kanban({ tasks, loading, reload, setTasks, awardCoins, revokeCoins }) {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ title: '', description: '', deadline: '', photo: null });
   const [saving, setSaving] = useState(false);
@@ -663,7 +961,20 @@ function Kanban({ tasks, loading, reload, setTasks }) {
 
   const move = async (task, status) => {
     setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status } : t)));
-    await supabase.from('tasks').update({ status }).eq('id', task.id);
+    const { error } = await supabase.from('tasks').update({ status }).eq('id', task.id);
+    if (error) return;
+    const coin = {
+      amount: 1,
+      source: 'kanban',
+      source_key: `task:${task.id}`,
+      label: `Zadanie „${task.title}” przed deadlinem`,
+      day: todayStr(),
+    };
+    if (status === 'done' && task.deadline && daysUntil(task.deadline) >= 0) {
+      await awardCoins([coin]);
+    } else if (task.status === 'done' && status !== 'done') {
+      await revokeCoins(coin);
+    }
   };
 
   const remove = async (task) => {
@@ -810,7 +1121,7 @@ function Habits({ habits, loading, reload, setHabits }) {
   const [now, setNow] = useState(Date.now());
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({ name: '', description: '', icon: '⏱️', color: '#ffc302', started_at: '' });
+  const [form, setForm] = useState({ name: '', description: '', icon: '⏱️', color: '#ffc302', started_at: '', kind: 'positive' });
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -820,7 +1131,7 @@ function Habits({ habits, loading, reload, setHabits }) {
 
   const openAdd = (example = '') => {
     setEditing(null);
-    setForm({ name: example, description: '', icon: '⏱️', color: '#ffc302', started_at: '' });
+    setForm({ name: example, description: '', icon: '⏱️', color: '#ffc302', started_at: '', kind: 'positive' });
     setShowForm(true);
   };
 
@@ -828,7 +1139,7 @@ function Habits({ habits, loading, reload, setHabits }) {
     setEditing(habit);
     const d = new Date(habit.started_at);
     const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-    setForm({ name: habit.name, description: habit.description || '', icon: habit.icon || '⏱️', color: habit.color || '#ffc302', started_at: local });
+    setForm({ name: habit.name, description: habit.description || '', icon: habit.icon || '⏱️', color: habit.color || '#ffc302', started_at: local, kind: habit.kind || 'positive' });
     setShowForm(true);
   };
 
@@ -842,6 +1153,7 @@ function Habits({ habits, loading, reload, setHabits }) {
       icon: form.icon,
       color: form.color,
       started_at: form.started_at ? new Date(form.started_at).toISOString() : new Date().toISOString(),
+      kind: form.kind === 'negative' ? 'negative' : 'positive',
     };
     const { error } = editing
       ? await supabase.from('habits').update(payload).eq('id', editing.id)
@@ -874,6 +1186,45 @@ function Habits({ habits, loading, reload, setHabits }) {
     }
   };
 
+
+  const renderHabit = (habit) => {
+    const e = elapsedParts(habit.started_at, now);
+    const units = [
+      [e.years, 'lat'], [e.months, 'mies.'], [e.weeks, 'tyg.'], [e.days, 'dni'],
+    ].filter(([v]) => v > 0);
+    return (
+  <article key={habit.id} className="habit-card" style={{ borderColor: habit.color + '66' }}>
+    <div className="habit-head">
+      <span className="habit-icon" style={{ background: habit.color + '22' }}>{habit.icon}</span>
+      <div>
+        <div className="habit-name">{habit.name}</div>
+        {habit.description && <div className="habit-desc">{habit.description}</div>}
+      </div>
+    </div>
+    {units.length > 0 && (
+      <div className="habit-units">
+        {units.map(([v, label]) => (
+          <span key={label}><strong style={{ color: habit.color }}>{v}</strong> {label}</span>
+        ))}
+      </div>
+    )}
+    <div className="habit-clock" style={{ color: habit.color }}>
+      {String(e.hours).padStart(2, '0')}:{String(e.minutes).padStart(2, '0')}:{String(e.seconds).padStart(2, '0')}
+    </div>
+    <div className="habit-meta">
+      od {new Date(habit.started_at).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+      {' · '}łącznie {e.totalDays} {e.totalDays === 1 ? 'dzień' : 'dni'}
+    </div>
+    <div className="habit-actions">
+      <button onClick={() => reset(habit)}>↺ Reset</button>
+      <button onClick={() => openEdit(habit)}>✏️ Edytuj</button>
+      <button onClick={() => share(habit)}>💕 Udostępnij</button>
+      <button className="danger" onClick={() => remove(habit)} aria-label="Usuń">🗑</button>
+    </div>
+  </article>
+    );
+  };
+
   return (
     <main className="habits-page">
       <div className="page-head">
@@ -894,6 +1245,20 @@ function Habits({ habits, loading, reload, setHabits }) {
             <input type="datetime-local" value={form.started_at}
               onChange={(e) => setForm({ ...form, started_at: e.target.value })} />
           </label>
+          <div className="field-label">Jaki to nawyk?
+            <div className="kind-picker">
+              <button type="button"
+                className={`kind-negative${form.kind === 'negative' ? ' active' : ''}`}
+                onClick={() => setForm({ ...form, kind: 'negative' })}>
+                🔴 Negatywny
+              </button>
+              <button type="button"
+                className={`kind-positive${form.kind === 'positive' ? ' active' : ''}`}
+                onClick={() => setForm({ ...form, kind: 'positive' })}>
+                🟢 Pozytywny
+              </button>
+            </div>
+          </div>
           <div className="field-label">Ikona
             <div className="icon-picker">
               {HABIT_ICONS.map((icon) => (
@@ -921,62 +1286,46 @@ function Habits({ habits, loading, reload, setHabits }) {
 
       {loading ? (
         <p className="muted">Ładowanie stoperów…</p>
-      ) : habits.length === 0 ? (
-        <div className="habits-empty">
-          <h2>Jeszcze nie masz żadnego stopera!</h2>
-          <p className="muted">Kliknij przycisk „+ Nowy stoper” albo wybierz przykład:</p>
-          <div className="habit-examples">
-            {HABIT_EXAMPLES.map((ex) => (
-              <button key={ex} onClick={() => openAdd(ex)}>{ex}</button>
-            ))}
-          </div>
-        </div>
       ) : (
-        <div className="habits-grid">
-          {habits.map((habit) => {
-            const e = elapsedParts(habit.started_at, now);
-            const units = [
-              [e.years, 'lat'], [e.months, 'mies.'], [e.weeks, 'tyg.'], [e.days, 'dni'],
-            ].filter(([v]) => v > 0);
-            return (
-              <article key={habit.id} className="habit-card" style={{ borderColor: habit.color + '66' }}>
-                <div className="habit-head">
-                  <span className="habit-icon" style={{ background: habit.color + '22' }}>{habit.icon}</span>
-                  <div>
-                    <div className="habit-name">{habit.name}</div>
-                    {habit.description && <div className="habit-desc">{habit.description}</div>}
-                  </div>
-                </div>
-                {units.length > 0 && (
-                  <div className="habit-units">
-                    {units.map(([v, label]) => (
-                      <span key={label}><strong style={{ color: habit.color }}>{v}</strong> {label}</span>
-                    ))}
-                  </div>
+        <>
+          {habits.length === 0 && (
+            <div className="habits-empty">
+              <h2>Jeszcze nie masz żadnego stopera!</h2>
+              <p className="muted">Kliknij przycisk „+ Nowy stoper” albo wybierz przykład:</p>
+              <div className="habit-examples">
+                {HABIT_EXAMPLES.map((ex) => (
+                  <button key={ex} onClick={() => openAdd(ex)}>{ex}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="habits-split">
+            <section className="habits-column habits-negative" aria-label="Negatywne nawyki">
+              <h2 className="habits-column-title">Negatywne nawyki</h2>
+              <div className="habits-column-list">
+                {habits.filter((h) => h.kind === 'negative').length === 0 && (
+                  <p className="habits-column-empty">Brak negatywnych nawyków</p>
                 )}
-                <div className="habit-clock" style={{ color: habit.color }}>
-                  {String(e.hours).padStart(2, '0')}:{String(e.minutes).padStart(2, '0')}:{String(e.seconds).padStart(2, '0')}
-                </div>
-                <div className="habit-meta">
-                  od {new Date(habit.started_at).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                  {' · '}łącznie {e.totalDays} {e.totalDays === 1 ? 'dzień' : 'dni'}
-                </div>
-                <div className="habit-actions">
-                  <button onClick={() => reset(habit)}>↺ Reset</button>
-                  <button onClick={() => openEdit(habit)}>✏️ Edytuj</button>
-                  <button onClick={() => share(habit)}>💕 Udostępnij</button>
-                  <button className="danger" onClick={() => remove(habit)} aria-label="Usuń">🗑</button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
+                {habits.filter((h) => h.kind === 'negative').map(renderHabit)}
+              </div>
+            </section>
+            <section className="habits-column habits-positive" aria-label="Pozytywne nawyki">
+              <h2 className="habits-column-title">Pozytywne nawyki</h2>
+              <div className="habits-column-list">
+                {habits.filter((h) => h.kind !== 'negative').length === 0 && (
+                  <p className="habits-column-empty">Brak pozytywnych nawyków</p>
+                )}
+                {habits.filter((h) => h.kind !== 'negative').map(renderHabit)}
+              </div>
+            </section>
+          </div>
+        </>
       )}
     </main>
   );
 }
 
-function Goals({ goals, loading, reload, setGoals }) {
+function Goals({ goals, loading, reload, setGoals, awardCoins, revokeCoins }) {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ title: '', target: '', saved: '', photo: null });
   const [openId, setOpenId] = useState(null);
@@ -1008,7 +1357,20 @@ function Goals({ goals, loading, reload, setGoals }) {
     setGoals((prev) => prev.map((g) => (g.id === goal.id ? { ...g, saved } : g)));
     setAmount('');
     setOpenId(null);
-    await supabase.from('goals').update({ saved }).eq('id', goal.id);
+    const { error } = await supabase.from('goals').update({ saved }).eq('id', goal.id);
+    if (error) return;
+    const coin = {
+      amount: 5,
+      source: 'goals',
+      source_key: `goal:${goal.id}`,
+      label: `Cel finansowy „${goal.title}”`,
+      day: todayStr(),
+    };
+    if (Number(goal.target) > 0 && saved >= Number(goal.target)) {
+      await awardCoins([coin]);
+    } else if (Number(goal.saved || 0) >= Number(goal.target)) {
+      await revokeCoins(coin);
+    }
   };
 
   const remove = async (goal) => {
